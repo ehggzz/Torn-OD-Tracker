@@ -6,7 +6,7 @@
 // @author       ehggzz
 // @license      MIT
 // @updateURL    https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/dev/v0.9.0-profile-protection/torn-od-tracker.user.js
-// @downloadURL  https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/main/torn-od-tracker.user.js
+// @downloadURL  https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/dev/v0.9.0-profile-protection/torn-od-tracker.user.js
 // @match        https://www.torn.com/*
 // @run-at       document-end
 // ==/UserScript==
