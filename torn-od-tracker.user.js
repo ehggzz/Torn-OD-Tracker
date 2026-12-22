@@ -1,11 +1,11 @@
 // ==UserScript==
-// @name         Torn OD Tracker
-// @namespace    https://github.com/ehggzz/Torn-OD-Tracker
+// @name         Torn OD Tracker (v0.9.0 Test)
+// @namespace    https://github.com/ehggzz/Torn-OD-Tracker/dev
 // @version      0.9.0
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
-// @updateURL    https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/main/torn-od-tracker.user.js
+// @updateURL    https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/dev/v0.9.0-profile-protection/torn-od-tracker.user.js
 // @downloadURL  https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/main/torn-od-tracker.user.js
 // @match        https://www.torn.com/*
 // @run-at       document-end
