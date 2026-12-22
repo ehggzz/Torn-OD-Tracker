@@ -100,7 +100,7 @@
       // Some Torn page versions expose this value as a serialized string.
     }
 
-    const match = raw.match(/(?:userID|userId|id)["']?\\s*[:=]\\s*["']?(\\d+)/i);
+    const match = raw.match(/(?:userID|userId|id)["']?\s*[:=]\s*["']?(\d+)/i);
     const fallbackId = Number(match?.[1]);
     return Number.isSafeInteger(fallbackId) && fallbackId > 0 ? fallbackId : null;
   }
