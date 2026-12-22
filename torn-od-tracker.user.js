@@ -84,9 +84,37 @@
     const id = Number(rawId);
     return Number.isSafeInteger(id) && id > 0 ? id : null;
   }
+  function getLoggedInUserIdFromPage() {
+    const sidebarId = Number(window.gblSidebarData?.user?.userID ?? window.gblSidebarData?.user?.id);
+    if (Number.isSafeInteger(sidebarId) && sidebarId > 0) return sidebarId;
+
+    const userField = document.querySelector("#torn-user");
+    const raw = String(userField?.value || userField?.textContent || "").trim();
+    if (!raw) return null;
+
+    try {
+      const parsed = JSON.parse(raw);
+      const parsedId = Number(parsed?.userID ?? parsed?.userId ?? parsed?.id ?? parsed?.user?.userID);
+      if (Number.isSafeInteger(parsedId) && parsedId > 0) return parsedId;
+    } catch {
+      // Some Torn page versions expose this value as a serialized string.
+    }
+
+    const match = raw.match(/(?:userID|userId|id)["']?\\s*[:=]\\s*["']?(\\d+)/i);
+    const fallbackId = Number(match?.[1]);
+    return Number.isSafeInteger(fallbackId) && fallbackId > 0 ? fallbackId : null;
+  }
   async function isOwnProfilePage() {
     const viewedProfileId = getViewedProfileId();
-    if (!viewedProfileId || !effectiveKey()) return false;
+    if (!viewedProfileId) return false;
+
+    // Prefer Torn's own logged-in account identifier so manual tracking still
+    // works for users who have not saved an API key.
+    const pageUserId = getLoggedInUserIdFromPage();
+    if (pageUserId !== null) return pageUserId === viewedProfileId;
+
+    // Fall back to the saved API key if Torn's page state is unavailable.
+    if (!effectiveKey()) return false;
     const response = await requestJson(ownProfileApiUrl());
     if (response?.error) {
       console.warn("[OD Tracker] Could not verify profile ownership:", response.error);
