@@ -1010,7 +1010,7 @@
 
     // On profile pages, verify ownership before doing any tracker work.
     // If identity cannot be confirmed, fail closed and leave the page untouched.
-    if (/profiles\\.php$/i.test(location.pathname)) {
+    if (location.pathname.toLowerCase().endsWith("/profiles.php")) {
       const ownsViewedProfile = await isOwnProfilePage();
       if (!ownsViewedProfile) return;
     }
