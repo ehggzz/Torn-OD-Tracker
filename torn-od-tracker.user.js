@@ -84,37 +84,12 @@
     const id = Number(rawId);
     return Number.isSafeInteger(id) && id > 0 ? id : null;
   }
-  function getLoggedInUserIdFromPage() {
-    const sidebarId = Number(window.gblSidebarData?.user?.userID ?? window.gblSidebarData?.user?.id);
-    if (Number.isSafeInteger(sidebarId) && sidebarId > 0) return sidebarId;
-
-    const userField = document.querySelector("#torn-user");
-    const raw = String(userField?.value || userField?.textContent || "").trim();
-    if (!raw) return null;
-
-    try {
-      const parsed = JSON.parse(raw);
-      const parsedId = Number(parsed?.userID ?? parsed?.userId ?? parsed?.id ?? parsed?.user?.userID);
-      if (Number.isSafeInteger(parsedId) && parsedId > 0) return parsedId;
-    } catch {
-      // Some Torn page versions expose this value as a serialized string.
-    }
-
-    const match = raw.match(/(?:userID|userId|id)["']?\s*[:=]\s*["']?(\d+)/i);
-    const fallbackId = Number(match?.[1]);
-    return Number.isSafeInteger(fallbackId) && fallbackId > 0 ? fallbackId : null;
-  }
   async function isOwnProfilePage() {
     const viewedProfileId = getViewedProfileId();
-    if (!viewedProfileId) return false;
+    if (!viewedProfileId || !effectiveKey()) return false;
 
-    // Prefer Torn's own logged-in account identifier so manual tracking still
-    // works for users who have not saved an API key.
-    const pageUserId = getLoggedInUserIdFromPage();
-    if (pageUserId !== null) return pageUserId === viewedProfileId;
-
-    // Fall back to the saved API key if Torn's page state is unavailable.
-    if (!effectiveKey()) return false;
+    // Use the authenticated Basic User API as the sole source of account
+    // identity. Do not trust page fields whose meaning may vary by Torn page.
     const response = await requestJson(ownProfileApiUrl());
     if (response?.error) {
       console.warn("[OD Tracker] Could not verify profile ownership:", response.error);
@@ -1032,6 +1007,13 @@
     const data = await loadData();
     runtimeApiKey = (await getStoredApiKey()) || PDA_API_KEY;
     data.apiStatus = getApiStartupStatus();
+
+    // On profile pages, verify ownership before doing any tracker work.
+    // If identity cannot be confirmed, fail closed and leave the page untouched.
+    if (/profiles\\.php$/i.test(location.pathname)) {
+      const ownsViewedProfile = await isOwnProfilePage();
+      if (!ownsViewedProfile) return;
+    }
     if (data.apiStatus !== "Not checked") {
       await saveData(data);
     }
