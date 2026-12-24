@@ -1041,11 +1041,6 @@
 
     if (!/\/profiles\.php/i.test(location.pathname)) return;
 
-    // Fail closed: never render unless the viewed profile ID is verified as
-    // the account ID belonging to this user's API key.
-    const ownsViewedProfile = await isOwnProfilePage();
-    if (!ownsViewedProfile) return;
-
     let attempts = 0;
     const timer = setInterval(async () => {
       attempts++;
