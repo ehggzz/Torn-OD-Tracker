@@ -1,12 +1,12 @@
 // ==UserScript==
-// @name         Torn OD Tracker
-// @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.8.9
-// @description  Track time since your last overdose and Xanax taken since then.
+// @name         Torn OD Tracker (v0.9.0 Test)
+// @namespace    https://github.com/ehggzz/Torn-OD-Tracker/dev
+// @version      0.9.0
+// @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
-// @updateURL    https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/main/torn-od-tracker.user.js
-// @downloadURL  https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/main/torn-od-tracker.user.js
+// @updateURL    https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/dev/v0.9.0-profile-protection/torn-od-tracker.user.js
+// @downloadURL  https://raw.githubusercontent.com/ehggzz/Torn-OD-Tracker/dev/v0.9.0-profile-protection/torn-od-tracker.user.js
 // @match        https://www.torn.com/*
 // @run-at       document-end
 // ==/UserScript==
@@ -60,6 +60,43 @@
   }
   function eventsApiUrl() {
     return `https://api.torn.com/user/?selections=events&comment=TornODTracker`;
+  }
+  // The Basic User API identifies the account that owns the saved API key.
+  function ownProfileApiUrl() {
+    return `https://api.torn.com/v2/user/basic?comment=TornODTracker`;
+  }
+  function getCurrentUserId(response) {
+    const id = Number(response?.profile?.id ?? response?.profile?.player_id);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+  function getViewedProfileId() {
+    if (!/\/profiles\.php$/i.test(location.pathname)) return null;
+    const params = new URLSearchParams(location.search);
+    let rawId = params.get("XID") || params.get("xid");
+    if (!rawId) {
+      for (const [key, value] of params.entries()) {
+        if (key.toLowerCase() === "xid") {
+          rawId = value;
+          break;
+        }
+      }
+    }
+    const id = Number(rawId);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+  async function isOwnProfilePage() {
+    const viewedProfileId = getViewedProfileId();
+    if (!viewedProfileId || !effectiveKey()) return false;
+
+    // Use the authenticated Basic User API as the sole source of account
+    // identity. Do not trust page fields whose meaning may vary by Torn page.
+    const response = await requestJson(ownProfileApiUrl());
+    if (response?.error) {
+      console.warn("[OD Tracker] Could not verify profile ownership:", response.error);
+      return false;
+    }
+    const currentUserId = getCurrentUserId(response);
+    return currentUserId !== null && currentUserId === viewedProfileId;
   }
   // Current Torn API v2 dedicated user log endpoint.
   function odLogApiUrl() {
@@ -792,7 +829,7 @@
           <button class="odt-action odt-api-key-button" data-action="apikey" style="width:92px;">Save Key</button>
         </div>
         <button class="odt-action odt-danger odt-clear-key" data-action="clear-key" style="width:100%;margin-top:6px;">🔐 Clear API Key</button>
-        <a class="odt-key-builder" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&title=Torn%20OD%20Tracker&user=log,personalstats,job&faction=upgrades" target="_blank" rel="noopener">🔑 Create a custom OD Tracker API key</a>
+        <a class="odt-key-builder" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&title=Torn%20OD%20Tracker&user=basic,log,personalstats,job&faction=upgrades" target="_blank" rel="noopener">🔑 Create a custom OD Tracker API key</a>
         <div class="odt-chance">
           <button class="odt-chance-header" type="button">📊 OD Chance Estimate <span class="odt-chance-arrow" style="float:right;opacity:.7;">▾</span></button>
           <div class="odt-chance-body">
@@ -970,6 +1007,13 @@
     const data = await loadData();
     runtimeApiKey = (await getStoredApiKey()) || PDA_API_KEY;
     data.apiStatus = getApiStartupStatus();
+
+    // On profile pages, verify ownership before doing any tracker work.
+    // If identity cannot be confirmed, fail closed and leave the page untouched.
+    if (location.pathname.toLowerCase().endsWith("/profiles.php")) {
+      const ownsViewedProfile = await isOwnProfilePage();
+      if (!ownsViewedProfile) return;
+    }
     if (data.apiStatus !== "Not checked") {
       await saveData(data);
     }
