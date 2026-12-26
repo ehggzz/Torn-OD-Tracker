@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.1
+// @version      0.12.2
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -470,10 +470,10 @@
       changed = true;
     }
 
-    // Historical import is independent of installation date. Torn's next link
-    // is the authoritative cursor, so pages can be resumed over later runs.
+    // Historical import is independent of installation date. Torn's prev link
+    // is the authoritative cursor for older records, so scans can resume later.
     if (!data.odBackfillComplete) {
-      let nextUrl = data.odBackfillNext || response?._metadata?.links?.next || null;
+      let nextUrl = data.odBackfillNext || response?._metadata?.links?.prev || null;
       let pages = 0;
       const seen = new Set();
       while (nextUrl && pages < 5 && !seen.has(nextUrl)) {
@@ -492,7 +492,7 @@
           addHistoryEntry(data, iso, null);
           changed = true;
         }
-        nextUrl = page?._metadata?.links?.next || null;
+        nextUrl = page?._metadata?.links?.prev || null;
         data.odBackfillNext = nextUrl;
         if (!nextUrl) data.odBackfillComplete = true;
       }
