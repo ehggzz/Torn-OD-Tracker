@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.0
+// @version      0.12.1
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -864,7 +864,7 @@
           <button class="odt-action odt-api-key-button" data-action="apikey" style="width:92px;">Save Key</button>
         </div>
         <button class="odt-action odt-danger odt-clear-key" data-action="clear-key" style="width:100%;margin-top:6px;">🔐 Clear API Key</button>
-        <a class="odt-key-builder" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&title=Torn%20OD%20Tracker&user=basic,log,personalstats,job&faction=upgrades" target="_blank" rel="noopener">🔑 Create a custom OD Tracker API key</a>
+        <a class="odt-key-builder" href="https://www.torn.com/preferences.php#tab=api?step=addNewKey&title=Torn%20OD%20Tracker&user=basic,log,personalstats,job,faction&faction=upgrades" target="_blank" rel="noopener">🔑 Create a custom OD Tracker API key</a>
         <div class="odt-chance">
           <button class="odt-chance-header" type="button">📊 OD Chance Estimate <span class="odt-chance-arrow" style="float:right;opacity:.7;">▾</span></button>
           <div class="odt-chance-body">
@@ -965,6 +965,8 @@
         button.textContent = "🧪 Testing…";
 
         const tests = [
+          ["OD history log", odLogApiUrl()],
+          ["Xanax / OD log", xanaxLogApiUrl()],
           ["Personal drug stats", personalStatsDrugsApiUrl()],
           ["Current faction", factionApiUrl()],
           ["Current job", jobApiUrl()],
@@ -988,7 +990,7 @@
           results.innerHTML = output.map(row =>
             `<div class="odt-test-row"><span>${row.label}</span><span>${row.text}</span></div>`
           ).join("") +
-          '<div class="odt-muted" style="margin-top:6px;">This test only checks access. It does not display or store your API key.</div>';
+          '<div class="odt-muted" style="margin-top:6px;">This test checks access to OD history, Xanax logs and tracker data. It does not display or store your API key.</div>';
         }
 
         button.disabled = false;
