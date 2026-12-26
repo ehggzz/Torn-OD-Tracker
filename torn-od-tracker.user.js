@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.9.1
+// @version      0.11.0
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -470,9 +470,22 @@
       changed = true;
     }
 
+    const trackingStart = new Date(data.trackingStarted || Date.now()).getTime();
+
+    // Backfill OD entries that occurred while this tracker was already in use.
+    // Keep the current lastOD as the active timer; older entries are history only.
+    if (data.lastOD && Number.isFinite(trackingStart)) {
+      const currentODTime = new Date(data.lastOD).getTime();
+      for (const log of logs) {
+        if (log.id !== 2291 || log.timestamp < trackingStart || log.timestamp >= currentODTime) continue;
+        addHistoryEntry(data, new Date(log.timestamp).toISOString(), null);
+        changed = true;
+      }
+    }
+
     const baseTime = data.lastOD
       ? new Date(data.lastOD).getTime()
-      : new Date(data.trackingStarted || Date.now()).getTime();
+      : trackingStart;
 
     for (const log of logs) {
       if (log.timestamp <= baseTime || log.id !== 2291) continue;
@@ -672,6 +685,12 @@
       #${ROOT_ID} .odt-stat { margin-top:4px; font-size:13px; color:#ddd; }
       #${ROOT_ID} .odt-muted { opacity:.65; font-size:11px; }
       #${ROOT_ID} .odt-buttons { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:10px; }
+      #${ROOT_ID} .odt-updates-toggle { width:100%; margin-top:8px; }
+      #${ROOT_ID} .odt-updates { display:none; margin-top:8px; padding:9px; border:1px solid #383838; border-radius:3px; background:#202020; }
+      #${ROOT_ID} .odt-updates.open { display:block; }
+      #${ROOT_ID} .odt-update { padding:7px 0; border-bottom:1px solid #383838; }
+      #${ROOT_ID} .odt-update strong { color:#fff; }
+      #${ROOT_ID} .odt-help { margin:7px 0; font-size:11px; line-height:1.5; color:#bbb; }
       #${ROOT_ID} button.odt-action {
         border:1px solid #444; border-radius:3px; padding:7px 5px;
         background:#2a2a2a; color:#ddd; cursor:pointer; font-size:11px;
@@ -831,6 +850,14 @@
         </div>
         <div class="odt-history"></div>
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
+        <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
+        <div class="odt-updates">
+          <div class="odt-update"><strong>v0.11.0 — Tracker improvements</strong><br>Added in-script release notes and clearer API key permission guidance.</div>
+          <div class="odt-update"><strong>v0.10.0 — OD history</strong><br>Backfills earlier overdose entries available in Torn’s OD log. Historical Xanax totals remain unknown when they cannot be verified.</div>
+          <div class="odt-update"><strong>v0.9.1 — Profile visibility</strong><br>Tracker displays only on your own profile, with a fail-closed identity check.</div>
+          <div class="odt-muted">Historical records depend on what Torn makes available through your API key. Recovery of every past overdose cannot be guaranteed.</div>
+        </div>
+        <div class="odt-help"><strong>API key permissions:</strong> Basic (key validation), Log (OD and Xanax history), Personal Stats (OD estimates), Job (Nightclub bonus), and Faction Upgrades (faction OD reduction). A custom key with these permissions is sufficient; Full Access is not required.</div>
         <div class="odt-api-key-row" style="display:flex;gap:6px;margin-top:6px;">
           <input class="odt-api-key-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"
             placeholder="Paste Torn API key" style="flex:1;min-width:0;border:1px solid #444;border-radius:3px;padding:7px 8px;background:#1b1b1b;color:#ddd;font-size:11px;">
@@ -966,6 +993,10 @@
 
         button.disabled = false;
         button.textContent = "🧪 Test OD data access";
+        return;
+      } else if (action === "updates") {
+        root.querySelector(".odt-updates").classList.toggle("open");
+        button.textContent = root.querySelector(".odt-updates").classList.contains("open") ? "📢 Hide release notes" : "📢 What’s new & release notes";
         return;
       } else if (action === "record") {
         if (confirm("Record an overdose now?")) {
