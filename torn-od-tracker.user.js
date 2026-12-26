@@ -470,8 +470,8 @@
       changed = true;
     }
 
-    // Historical import is independent of installation date. Torn's next link
-    // is the authoritative cursor, so pages can be resumed over later runs.
+    // Historical import is independent of installation date. Torn's prev link
+    // is the authoritative cursor for older records, so scans can resume later.
     if (!data.odBackfillComplete) {
       let nextUrl = data.odBackfillNext || response?._metadata?.links?.prev || null;
       let pages = 0;
