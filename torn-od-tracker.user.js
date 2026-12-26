@@ -61,13 +61,29 @@
   function eventsApiUrl() {
     return `https://api.torn.com/user/?selections=events&comment=TornODTracker`;
   }
-  // The Basic User API identifies the account that owns the saved API key.
-  function ownProfileApiUrl() {
-    return `https://api.torn.com/v2/user/basic?comment=TornODTracker`;
-  }
-  function getCurrentUserId(response) {
-    const id = Number(response?.profile?.id ?? response?.profile?.player_id);
-    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  // Match the proven Networth Tracker profile check: use Torn's own
+  // logged-in user marker, with the profile link as a fallback.
+  function getLoggedInUserId() {
+    try {
+      const raw = document.getElementById("torn-user")?.value;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const id = String(parsed?.id || "");
+        if (/^\d+$/.test(id)) return id;
+      }
+    } catch {}
+    const selectors = [
+      '#sidebar a[href*="profiles.php?XID="]',
+      'a[aria-label^="Name:"][href*="profiles.php?XID="]',
+      '.settings-menu a[href*="profiles.php?XID="]',
+      'header a[href*="profiles.php?XID="]'
+    ];
+    for (const selector of selectors) {
+      const link = document.querySelector(selector);
+      const match = link?.getAttribute("href")?.match(/[?&]XID=(\d+)/i);
+      if (match) return match[1];
+    }
+    return "";
   }
   function getViewedProfileId() {
     if (!/\/profiles\.php$/i.test(location.pathname)) return null;
@@ -84,19 +100,11 @@
     const id = Number(rawId);
     return Number.isSafeInteger(id) && id > 0 ? id : null;
   }
-  async function isOwnProfilePage() {
+  function isOwnProfilePage() {
+    if (!/\/profiles\.php$/i.test(location.pathname)) return false;
     const viewedProfileId = getViewedProfileId();
-    if (!viewedProfileId || !effectiveKey()) return false;
-
-    // Use the authenticated Basic User API as the sole source of account
-    // identity. Do not trust page fields whose meaning may vary by Torn page.
-    const response = await requestJson(ownProfileApiUrl());
-    if (response?.error) {
-      console.warn("[OD Tracker] Could not verify profile ownership:", response.error);
-      return false;
-    }
-    const currentUserId = getCurrentUserId(response);
-    return currentUserId !== null && currentUserId === viewedProfileId;
+    const ownProfileId = getLoggedInUserId();
+    return !!viewedProfileId && !!ownProfileId && String(viewedProfileId) === String(ownProfileId);
   }
   // Current Torn API v2 dedicated user log endpoint.
   function odLogApiUrl() {
@@ -1011,7 +1019,7 @@
     // On profile pages, verify ownership before doing any tracker work.
     // If identity cannot be confirmed, fail closed and leave the page untouched.
     if (location.pathname.toLowerCase().endsWith("/profiles.php")) {
-      const ownsViewedProfile = await isOwnProfilePage();
+      const ownsViewedProfile = isOwnProfilePage();
       if (!ownsViewedProfile) return;
     }
     if (data.apiStatus !== "Not checked") {
