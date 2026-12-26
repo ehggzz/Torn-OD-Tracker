@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.9.1
+// @version      0.10.0
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -470,9 +470,22 @@
       changed = true;
     }
 
+    const trackingStart = new Date(data.trackingStarted || Date.now()).getTime();
+
+    // Backfill OD entries that occurred while this tracker was already in use.
+    // Keep the current lastOD as the active timer; older entries are history only.
+    if (data.lastOD && Number.isFinite(trackingStart)) {
+      const currentODTime = new Date(data.lastOD).getTime();
+      for (const log of logs) {
+        if (log.id !== 2291 || log.timestamp < trackingStart || log.timestamp >= currentODTime) continue;
+        addHistoryEntry(data, new Date(log.timestamp).toISOString(), null);
+        changed = true;
+      }
+    }
+
     const baseTime = data.lastOD
       ? new Date(data.lastOD).getTime()
-      : new Date(data.trackingStarted || Date.now()).getTime();
+      : trackingStart;
 
     for (const log of logs) {
       if (log.timestamp <= baseTime || log.id !== 2291) continue;
