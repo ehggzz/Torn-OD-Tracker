@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.11.0
+// @version      0.12.0
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -177,6 +177,8 @@
   const defaultData = {
     lastOD: null,
     trackingStarted: null,
+    odBackfillNext: null,
+    odBackfillComplete: false,
     history: [],
     xanaxSinceOD: 0,
     eventCheckpoint: null,
@@ -416,9 +418,9 @@
     return true;
   }
 
-  async function fetchODLogs() {
+  async function fetchODLogs(url = null) {
     if (!effectiveKey()) return null;
-    const response = await requestJson(odLogApiUrl());
+    const response = await requestJson(url ? withKey(url) : odLogApiUrl());
 
     if (response?.error) {
       console.warn("[OD Tracker] OD log request returned an API error:", response.error);
@@ -447,6 +449,7 @@
   }
 
   async function scanODLogs(data) {
+    // Always check the newest page for live OD detection.
     const response = await fetchODLogs();
     rememberApiResult(data, response);
     if (!response || response.error) {
@@ -454,12 +457,9 @@
       return null;
     }
 
-    const logs = getLogList(response);
-    if (!logs.length) return false;
-
+    const newestLogs = getLogList(response);
     let changed = false;
-
-    const latestOD = [...logs].reverse().find(log => log.id === 2291);
+    const latestOD = [...newestLogs].reverse().find(log => log.id === 2291);
 
     if (!data.lastOD && latestOD) {
       data.lastOD = new Date(latestOD.timestamp).toISOString();
@@ -470,34 +470,45 @@
       changed = true;
     }
 
-    const trackingStart = new Date(data.trackingStarted || Date.now()).getTime();
-
-    // Backfill OD entries that occurred while this tracker was already in use.
-    // Keep the current lastOD as the active timer; older entries are history only.
-    if (data.lastOD && Number.isFinite(trackingStart)) {
-      const currentODTime = new Date(data.lastOD).getTime();
-      for (const log of logs) {
-        if (log.id !== 2291 || log.timestamp < trackingStart || log.timestamp >= currentODTime) continue;
-        addHistoryEntry(data, new Date(log.timestamp).toISOString(), null);
-        changed = true;
+    // Historical import is independent of installation date. Torn's next link
+    // is the authoritative cursor, so pages can be resumed over later runs.
+    if (!data.odBackfillComplete) {
+      let nextUrl = data.odBackfillNext || response?._metadata?.links?.next || null;
+      let pages = 0;
+      const seen = new Set();
+      while (nextUrl && pages < 5 && !seen.has(nextUrl)) {
+        seen.add(nextUrl);
+        pages++;
+        const page = await fetchODLogs(nextUrl);
+        rememberApiResult(data, page);
+        if (!page || page.error) {
+          data.odBackfillNext = nextUrl;
+          break;
+        }
+        for (const log of getLogList(page)) {
+          if (log.id !== 2291) continue;
+          const iso = new Date(log.timestamp).toISOString();
+          if (data.lastOD && iso === data.lastOD) continue;
+          addHistoryEntry(data, iso, null);
+          changed = true;
+        }
+        nextUrl = page?._metadata?.links?.next || null;
+        data.odBackfillNext = nextUrl;
+        if (!nextUrl) data.odBackfillComplete = true;
+      }
+      if (!data.odBackfillNext && !data.odBackfillComplete) {
+        data.odBackfillComplete = true;
       }
     }
 
-    const baseTime = data.lastOD
-      ? new Date(data.lastOD).getTime()
-      : trackingStart;
-
-    for (const log of logs) {
-      if (log.timestamp <= baseTime || log.id !== 2291) continue;
-
-      const odIso = new Date(log.timestamp).toISOString();
-
-      if (data.lastOD !== odIso) {
-        if (data.lastOD) {
-          addHistoryEntry(data, data.lastOD, Number(data.xanaxSinceOD) || 0);
-        }
-
-        data.lastOD = odIso;
+    // Keep live timer current from the newest page; older imported entries
+    // remain history only and never replace the active last-OD timestamp.
+    for (const log of newestLogs) {
+      if (log.id !== 2291) continue;
+      const iso = new Date(log.timestamp).toISOString();
+      if (!data.lastOD || log.timestamp > new Date(data.lastOD).getTime()) {
+        if (data.lastOD) addHistoryEntry(data, data.lastOD, Number(data.xanaxSinceOD) || 0);
+        data.lastOD = iso;
         data.xanaxSinceOD = 0;
         data.xanaxBaseline = null;
         data.xanaxBaselineForOD = null;
@@ -506,7 +517,7 @@
       }
     }
 
-    if (changed) await saveData(data);
+    if (changed || !data.odBackfillComplete) await saveData(data);
     return changed;
   }
 
@@ -663,60 +674,49 @@
 
   function injectStyles() {
     if (document.getElementById("od-tracker-style")) return;
-
     const style = document.createElement("style");
     style.id = "od-tracker-style";
     style.textContent = `
-      #${ROOT_ID} { margin: 8px 0; font-family: Arial, Helvetica, sans-serif; }
-      #${ROOT_ID} .odt-header {
-        width:100%; box-sizing:border-box; border:0; border-radius:4px;
-        padding:9px 11px; background:rgba(30,30,30,.92); color:#ddd;
-        text-align:left; font-size:13px; font-weight:600; cursor:pointer;
-      }
-      #${ROOT_ID} .odt-header:hover { background:rgba(45,45,45,.96); }
-      #${ROOT_ID} .odt-arrow { float:right; opacity:.7; }
-      #${ROOT_ID} .odt-panel {
-        display:none; margin-top:2px; padding:12px; border-radius:0 0 4px 4px;
-        background:rgba(24,24,24,.96); color:#ccc; font-size:12px; line-height:1.45;
-      }
-      #${ROOT_ID} .odt-panel.open { display:block; }
-      #${ROOT_ID} .odt-main { text-align:center; margin-bottom:10px; }
-      #${ROOT_ID} .odt-time { font-size:19px; font-weight:700; color:#fff; }
-      #${ROOT_ID} .odt-stat { margin-top:4px; font-size:13px; color:#ddd; }
-      #${ROOT_ID} .odt-muted { opacity:.65; font-size:11px; }
-      #${ROOT_ID} .odt-buttons { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:10px; }
-      #${ROOT_ID} .odt-updates-toggle { width:100%; margin-top:8px; }
-      #${ROOT_ID} .odt-updates { display:none; margin-top:8px; padding:9px; border:1px solid #383838; border-radius:3px; background:#202020; }
-      #${ROOT_ID} .odt-updates.open { display:block; }
-      #${ROOT_ID} .odt-update { padding:7px 0; border-bottom:1px solid #383838; }
-      #${ROOT_ID} .odt-update strong { color:#fff; }
-      #${ROOT_ID} .odt-help { margin:7px 0; font-size:11px; line-height:1.5; color:#bbb; }
-      #${ROOT_ID} button.odt-action {
-        border:1px solid #444; border-radius:3px; padding:7px 5px;
-        background:#2a2a2a; color:#ddd; cursor:pointer; font-size:11px;
-      }
-      #${ROOT_ID} button.odt-action:hover { background:#383838; }
-      #${ROOT_ID} .odt-history { margin-top:10px; display:none; }
-      #${ROOT_ID} .odt-history.open { display:block; }
-      #${ROOT_ID} .odt-history-row { padding:5px 0; border-bottom:1px solid #333; }
-      #${ROOT_ID} .odt-history-xan { opacity:.7; margin-left:5px; }
-      #${ROOT_ID} .odt-history-gap { opacity:.7; margin-left:5px; }
-      #${ROOT_ID} .odt-danger { color:#f08a8a !important; }
-      #od-tracker-root .odt-api-note { margin-top:8px; font-size:10px; opacity:.55; }
-      #od-tracker-root .odt-chance { margin-top:10px; border-top:1px solid #333; padding-top:9px; }
-      #od-tracker-root .odt-chance-header { width:100%; border:0; background:none; color:#ddd; text-align:left; padding:3px 0; font-size:12px; font-weight:600; cursor:pointer; }
-      #od-tracker-root .odt-chance-body { display:none; margin-top:7px; }
-      #od-tracker-root .odt-chance-body.open { display:block; }
-      #od-tracker-root .odt-chance-grid { display:grid; grid-template-columns:1fr auto; gap:4px 8px; }
-      #od-tracker-root .odt-chance-value { text-align:right; color:#fff; font-weight:600; }
-      #od-tracker-root .odt-chance-note { margin-top:8px; font-size:10px; opacity:.65; }
-      #${ROOT_ID} .odt-key-builder { display:block; margin-top:7px; color:#bbb; font-size:11px; text-decoration:underline; text-align:center; }
-      #${ROOT_ID} .odt-key-builder:hover { color:#fff; }
-      #${ROOT_ID} .odt-api-test { margin-top:7px; }
-      #${ROOT_ID} .odt-api-test-results { display:none; margin-top:7px; padding:7px; border:1px solid #333; border-radius:3px; background:#181818; font-size:10px; }
-      #${ROOT_ID} .odt-api-test-results.open { display:block; }
-      #${ROOT_ID} .odt-test-row { display:flex; justify-content:space-between; gap:8px; padding:2px 0; border-bottom:1px solid #292929; }
-      #${ROOT_ID} .odt-test-row:last-child { border-bottom:0; }
+      #${ROOT_ID}{--od-bg:#111820;--od-panel:#19232d;--od-panel2:#202c38;--od-line:#344352;--od-text:#f2f5f8;--od-muted:#9aa8b5;--od-accent:#e2b965;margin:12px 0 14px;width:100%;box-sizing:border-box;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--od-text);position:relative;z-index:20;font-size:14px;line-height:1.5}
+      #${ROOT_ID} *{box-sizing:border-box}
+      #${ROOT_ID} .odt-header{display:flex;align-items:center;justify-content:space-between;min-height:52px;width:100%;background:#19232d;border:1px solid #3a4858;border-radius:9px;padding:13px 16px;color:var(--od-text);font-weight:750;font-size:15px;letter-spacing:.1px;cursor:pointer;box-shadow:0 4px 14px #0003}
+      #${ROOT_ID} .odt-header:hover{background:#202d39;border-color:#667587}
+      #${ROOT_ID} .odt-arrow{font-size:13px;color:var(--od-accent);margin-left:10px}
+      #${ROOT_ID} .odt-panel{display:none;margin-top:8px;background:#121a22;border:1px solid #2d3a47;border-radius:9px;padding:12px;color:var(--od-text);box-shadow:0 8px 22px #0003}
+      #${ROOT_ID} .odt-panel.open{display:block}
+      #${ROOT_ID} .odt-main{text-align:left;margin-bottom:12px;padding:18px 16px;background:linear-gradient(125deg,#263442 0%,#1b2732 58%,#18222c 100%);border:1px solid #596778;border-left:3px solid var(--od-accent);border-radius:8px}
+      #${ROOT_ID} .odt-time{font-size:clamp(25px,7vw,34px);font-weight:800;letter-spacing:-.8px;color:#fff;font-variant-numeric:tabular-nums;line-height:1.18}
+      #${ROOT_ID} .odt-status{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#aab6c2;font-weight:800;margin-top:4px}
+      #${ROOT_ID} .odt-last,#${ROOT_ID} .odt-stat{margin-top:7px;font-size:13px;color:#c4ced7}
+      #${ROOT_ID} .odt-buttons{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:10px}
+      #${ROOT_ID} button.odt-action{border:1px solid #465666;border-radius:6px;padding:10px 9px;background:#263442;color:#f3f6fa;cursor:pointer;font:inherit;font-size:12px;font-weight:700;transition:background .15s,border-color .15s}
+      #${ROOT_ID} button.odt-action:hover{background:#344657;border-color:#718397}
+      #${ROOT_ID} .odt-muted{color:var(--od-muted);font-size:11px}
+      #${ROOT_ID} .odt-history{margin-top:12px;display:none;padding:0 2px}
+      #${ROOT_ID} .odt-history.open{display:block}
+      #${ROOT_ID} .odt-history-row{padding:8px 0;border-bottom:1px solid #ffffff0d;font-size:13px;color:#d5dce3}
+      #${ROOT_ID} .odt-history-xan,#${ROOT_ID} .odt-history-gap{color:var(--od-muted);margin-left:5px}
+      #${ROOT_ID} .odt-danger{color:#e58188!important}
+      #${ROOT_ID} .odt-api-note{margin-top:10px;font-size:11px;color:var(--od-muted)}
+      #${ROOT_ID} .odt-updates-toggle{width:100%;margin-top:9px}
+      #${ROOT_ID} .odt-updates{display:none;margin-top:8px;padding:12px;background:var(--od-panel);border:1px solid #303e4c;border-radius:8px}
+      #${ROOT_ID} .odt-updates.open{display:block}
+      #${ROOT_ID} .odt-update{padding:9px 0;border-bottom:1px solid #ffffff0d;font-size:13px}
+      #${ROOT_ID} .odt-update strong{color:#fff}
+      #${ROOT_ID} .odt-help{margin:10px 0;font-size:11px;line-height:1.55;color:var(--od-muted)}
+      #${ROOT_ID} .odt-api-key-row input{background:#19232d!important;border:1px solid #465666!important;border-radius:6px!important;color:#f2f5f8!important;padding:10px!important}
+      #${ROOT_ID} .odt-key-builder{display:block;margin-top:9px;color:var(--od-accent);font-size:12px;text-align:center;text-decoration:none}
+      #${ROOT_ID} .odt-chance{margin-top:12px;padding-top:10px;border-top:1px solid #344352}
+      #${ROOT_ID} .odt-chance-header{width:100%;border:1px solid #344352;border-radius:6px;background:#19232d;color:#f2f5f8;text-align:left;padding:10px;font-size:13px;font-weight:700;cursor:pointer}
+      #${ROOT_ID} .odt-chance-body{display:none;margin-top:9px;padding:12px;background:var(--od-panel);border:1px solid #303e4c;border-radius:8px}
+      #${ROOT_ID} .odt-chance-body.open{display:block}
+      #${ROOT_ID} .odt-chance-grid{display:grid;grid-template-columns:1fr auto;gap:8px 10px;font-size:12px}
+      #${ROOT_ID} .odt-chance-value{color:#fff;font-weight:700;text-align:right}
+      #${ROOT_ID} .odt-chance-note{margin-top:9px;color:var(--od-muted);font-size:11px}
+      #${ROOT_ID} .odt-api-test{width:100%;margin-top:9px}
+      #${ROOT_ID} .odt-api-test-results{display:none;margin-top:8px;padding:9px;background:var(--od-panel);border:1px solid #303e4c;border-radius:8px;font-size:11px}
+      #${ROOT_ID} .odt-api-test-results.open{display:block}
+      #${ROOT_ID} .odt-test-row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #ffffff0d}
     `;
     document.head.appendChild(style);
   }
@@ -852,10 +852,10 @@
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
         <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
         <div class="odt-updates">
-          <div class="odt-update"><strong>v0.11.0 — Tracker improvements</strong><br>Added in-script release notes and clearer API key permission guidance.</div>
+          <div class="odt-update"><strong>v0.12.0 — Visual refresh &amp; full history scan</strong><br>Matched the NetWorth Tracker theme and added resumable historical OD log pagination.</div>
           <div class="odt-update"><strong>v0.10.0 — OD history</strong><br>Backfills earlier overdose entries available in Torn’s OD log. Historical Xanax totals remain unknown when they cannot be verified.</div>
           <div class="odt-update"><strong>v0.9.1 — Profile visibility</strong><br>Tracker displays only on your own profile, with a fail-closed identity check.</div>
-          <div class="odt-muted">Historical records depend on what Torn makes available through your API key. Recovery of every past overdose cannot be guaranteed.</div>
+          <div class="odt-muted">Historical import works backwards through Torn’s available OD log pages, independent of installation date. Recovery of every lifetime overdose cannot be guaranteed.</div>
         </div>
         <div class="odt-help"><strong>API key permissions:</strong> Basic (key validation), Log (OD and Xanax history), Personal Stats (OD estimates), Job (Nightclub bonus), and Faction Upgrades (faction OD reduction). A custom key with these permissions is sufficient; Full Access is not required.</div>
         <div class="odt-api-key-row" style="display:flex;gap:6px;margin-top:6px;">
