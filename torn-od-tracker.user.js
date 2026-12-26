@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.2
+// @version      0.12.3
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -1046,6 +1046,18 @@
 
   async function init() {
     const data = await loadData();
+
+    // Earlier builds could incorrectly mark the historical scan complete
+    // when they failed to follow Torn's older-page cursor. Force one clean
+    // backfill restart on this upgrade while preserving existing OD history,
+    // the current timer, and the saved API key.
+    if (data.odBackfillVersion !== 1) {
+      data.odBackfillNext = null;
+      data.odBackfillComplete = false;
+      data.odBackfillVersion = 1;
+      await saveData(data);
+    }
+
     runtimeApiKey = (await getStoredApiKey()) || PDA_API_KEY;
     data.apiStatus = getApiStartupStatus();
 
