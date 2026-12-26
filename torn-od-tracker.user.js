@@ -69,7 +69,7 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         const id = String(parsed?.id || "");
-        if (/^\\d+$/.test(id)) return id;
+        if (/^\d+$/.test(id)) return id;
       }
     } catch {}
     const selectors = [
@@ -80,7 +80,7 @@
     ];
     for (const selector of selectors) {
       const link = document.querySelector(selector);
-      const match = link?.getAttribute("href")?.match(/[?&]XID=(\\d+)/i);
+      const match = link?.getAttribute("href")?.match(/[?&]XID=(\d+)/i);
       if (match) return match[1];
     }
     return "";
@@ -101,7 +101,7 @@
     return Number.isSafeInteger(id) && id > 0 ? id : null;
   }
   function isOwnProfilePage() {
-    if (!/\\/profiles\\.php$/i.test(location.pathname)) return false;
+    if (!/\/profiles\.php$/i.test(location.pathname)) return false;
     const viewedProfileId = getViewedProfileId();
     const ownProfileId = getLoggedInUserId();
     return !!viewedProfileId && !!ownProfileId && String(viewedProfileId) === String(ownProfileId);
