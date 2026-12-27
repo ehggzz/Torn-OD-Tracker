@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.13.1
+// @version      0.13.2
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -706,6 +706,17 @@
     if (!effectiveKey() || effectiveKey() === "###PDA-APIKEY###") return false;
     normaliseHistory(data);
 
+    // v0.13.0 could save false zeroes when Torn returned a cached/empty
+    // historical response. Recheck those values once; preserve positive
+    // counts and let the corrected API query verify genuine zeroes.
+    if (data.historicalXanaxFixVersion !== 1) {
+      for (const entry of data.history) {
+        if (entry.xanax === 0) entry.xanax = null;
+      }
+      data.historicalXanaxFixVersion = 1;
+      await saveData(data);
+    }
+
     const timeline = [...data.history];
     if (data.lastOD && !timeline.some(entry => historyMinuteKey(entry.od) === historyMinuteKey(data.lastOD))) {
       timeline.push({ od: data.lastOD, xanax: null });
@@ -1029,6 +1040,7 @@
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
         <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
         <div class="odt-updates">
+          <div class="odt-update"><strong>v0.13.2 — Recalculate previous zero counts</strong><br>One-time migration clears unverified zero totals from the earlier historical scan so they are recalculated using the corrected Xanax/OD log query. Existing positive totals and OD history are preserved.</div>
           <div class="odt-update"><strong>v0.13.1 — Historical Xanax count correction</strong><br>Includes Xanax overdose entries in interval totals and adds a unique cache-busting timestamp to every historical log request so Torn cannot reuse a previous interval's cached response. Unknown values remain unavailable unless the log verifies the count.</div>
           <div class="odt-update"><strong>v0.13.0 — Historical Xanax between ODs</strong><br>Backfills Xanax usage counts for each historical interval between consecutive ODs using Torn's Xanax log. Unknown values stay blank if the log cannot verify the interval; zero is shown only when the log confirms no Xanax entries.</div>
           <div class="odt-update"><strong>v0.12.9 — Remove unnecessary faction check</strong><br>Removes the unused Current faction API request and its permission test. Faction OD upgrades remain available through the dedicated faction upgrades endpoint and continue to feed the OD chance estimate.</div>
