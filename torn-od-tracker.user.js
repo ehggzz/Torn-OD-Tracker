@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.4
+// @version      0.12.5
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -240,6 +240,12 @@
     return `${minutes}m`;
   }
 
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+
   function formatDate(value) {
     if (!value) return "Unknown";
     const d = new Date(value);
@@ -424,9 +430,7 @@
 
     if (response?.error) {
       console.warn("[OD Tracker] OD log request returned an API error:", response.error);
-      return null;
     }
-
     return response;
   }
 
@@ -445,15 +449,30 @@
   }
 
   async function scanODLogs(data) {
+    data.odBackfillDiag = data.odBackfillDiag || {};
+    const diag = data.odBackfillDiag;
+    diag.lastRun = new Date().toISOString();
+    diag.status = "Checking newest OD page";
+    diag.pagesScanned = 0;
+    diag.recordsFound = 0;
+    diag.oldestDate = null;
+    diag.hasOlderPage = false;
+    diag.lastError = null;
+
     // Always check the newest page for live OD detection.
     const response = await fetchODLogs();
     rememberApiResult(data, response);
     if (!response || response.error) {
+      diag.status = "Blocked: newest-page request failed";
+      diag.lastError = response?.error
+        ? "Error " + (response.error.code ?? "?") + ": " + (response.error.error ?? "API request failed")
+        : "No response received from Torn";
       await saveData(data);
       return null;
     }
 
     const newestLogs = getLogList(response);
+    diag.newestPageRecords = newestLogs.length;
     let changed = false;
     // The request is already filtered by log=2291; v2 entry IDs are unique record IDs, not log-type IDs.
     const latestOD = newestLogs[newestLogs.length - 1] || null;
@@ -471,7 +490,10 @@
     // is the authoritative cursor for older records, so scans can resume later.
     if (!data.odBackfillComplete) {
       let nextUrl = data.odBackfillNext || response?._metadata?.links?.prev || null;
+      diag.hasOlderPage = !!nextUrl;
       let pages = 0;
+      let records = 0;
+      let oldest = null;
       const seen = new Set();
       while (nextUrl && pages < 5 && !seen.has(nextUrl)) {
         seen.add(nextUrl);
@@ -480,11 +502,16 @@
         rememberApiResult(data, page);
         if (!page || page.error) {
           data.odBackfillNext = nextUrl;
+          diag.lastError = page?.error
+            ? "Error " + (page.error.code ?? "?") + ": " + (page.error.error ?? "API request failed")
+            : "No response received for an older page";
           break;
         }
-        for (const log of getLogList(page)) {
-          // This page was requested with log=2291, so every returned entry is an OD.
+        const pageLogs = getLogList(page);
+        records += pageLogs.length;
+        for (const log of pageLogs) {
           const iso = new Date(log.timestamp).toISOString();
+          if (!oldest || log.timestamp < oldest) oldest = log.timestamp;
           if (data.lastOD && iso === data.lastOD) continue;
           addHistoryEntry(data, iso, null);
           changed = true;
@@ -493,8 +520,18 @@
         data.odBackfillNext = nextUrl;
         if (!nextUrl) data.odBackfillComplete = true;
       }
-      if (!data.odBackfillNext && !data.odBackfillComplete) {
-        data.odBackfillComplete = true;
+      diag.pagesScanned = pages;
+      diag.recordsFound = records;
+      diag.oldestDate = oldest ? new Date(oldest).toISOString() : null;
+      diag.hasOlderPage = !!nextUrl;
+      if (diag.lastError) {
+        diag.status = "Blocked: older-page request failed";
+      } else if (data.odBackfillComplete) {
+        diag.status = "Complete: no older page supplied";
+      } else if (nextUrl) {
+        diag.status = "In progress: more older pages available";
+      } else {
+        diag.status = "No older-page link returned";
       }
     }
 
@@ -514,7 +551,9 @@
       }
     }
 
-    if (changed || !data.odBackfillComplete) await saveData(data);
+    diag.historyEntriesSaved = Array.isArray(data.history) ? data.history.length : 0;
+    diag.lastRun = new Date().toISOString();
+    await saveData(data);
     return changed;
   }
 
@@ -715,6 +754,11 @@
       #${ROOT_ID} .odt-api-test-results{display:none;margin-top:8px;padding:9px;background:var(--od-panel);border:1px solid #303e4c;border-radius:8px;font-size:11px}
       #${ROOT_ID} .odt-api-test-results.open{display:block}
       #${ROOT_ID} .odt-test-row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #ffffff0d}
+      #${ROOT_ID} .odt-backfill-diagnostics{margin-top:10px;padding:10px;background:var(--od-panel);border:1px solid #344352;border-radius:7px;font-size:11px}
+      #${ROOT_ID} .odt-diag-row{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid #ffffff0d}
+      #${ROOT_ID} .odt-diag-row b{text-align:right;color:#fff}
+      #${ROOT_ID} .odt-diag-error{margin-top:7px;color:#ff9292;overflow-wrap:anywhere}
+      #${ROOT_ID} .odt-diag-small{margin-top:7px;color:var(--od-muted)}
     `;
     document.head.appendChild(style);
   }
@@ -805,6 +849,21 @@
       }
     }
 
+    const diag = data.odBackfillDiag || {};
+    const diagBox = root.querySelector(".odt-backfill-diagnostics");
+    if (diagBox) {
+      const oldest = diag.oldestDate ? formatDate(diag.oldestDate) : "Not found yet";
+      const error = diag.lastError ? '<div class="odt-diag-error">' + escapeHtml(diag.lastError) + '</div>' : "";
+      diagBox.innerHTML = '<strong>Historical scan diagnostics</strong>' +
+        '<div class="odt-diag-row"><span>Status</span><b>' + escapeHtml(diag.status || "Waiting for scan") + '</b></div>' +
+        '<div class="odt-diag-row"><span>Older pages scanned this run</span><b>' + (Number(diag.pagesScanned) || 0) + '</b></div>' +
+        '<div class="odt-diag-row"><span>OD records returned from older pages</span><b>' + (Number(diag.recordsFound) || 0) + '</b></div>' +
+        '<div class="odt-diag-row"><span>Oldest OD found this run</span><b>' + escapeHtml(oldest) + '</b></div>' +
+        '<div class="odt-diag-row"><span>More older pages available</span><b>' + (diag.hasOlderPage ? "Yes" : "No / unknown") + '</b></div>' +
+        '<div class="odt-diag-row"><span>Saved history entries</span><b>' + (Array.isArray(data.history) ? data.history.length : 0) + '</b></div>' +
+        error + '<div class="odt-diag-small">Last scan: ' + escapeHtml(diag.lastRun ? formatDate(diag.lastRun) : "Not run") + '</div>';
+    }
+
     const h = root.querySelector(".odt-history");
     if (h.classList.contains("open")) {
       h.innerHTML = data.history.length
@@ -847,9 +906,11 @@
           <button class="odt-action odt-danger" data-action="reset">🗑️ Reset</button>
         </div>
         <div class="odt-history"></div>
+        <div class="odt-backfill-diagnostics"></div>
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
         <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
         <div class="odt-updates">
+          <div class="odt-update"><strong>v0.12.5 — Historical scan diagnostics</strong><br>Shows older-page requests, returned OD records, oldest recovered date, pagination availability and API errors so historical import failures can be identified without resetting saved data.</div>
           <div class="odt-update"><strong>v0.12.4 — Historical OD recovery fix</strong><br>Corrected log parsing to trust Torn's OD/Xanax type filters instead of treating unique v2 entry IDs as log-type IDs. Restarts the historical scan safely while preserving saved history and API key.</div>
           <div class="odt-update"><strong>v0.12.0 — Visual refresh &amp; full history scan</strong><br>Matched the NetWorth Tracker theme and added resumable historical OD log pagination.</div>
           <div class="odt-update"><strong>v0.10.0 — OD history</strong><br>Backfills earlier overdose entries available in Torn’s OD log. Historical Xanax totals remain unknown when they cannot be verified.</div>
