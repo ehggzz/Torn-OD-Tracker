@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.8
+// @version      0.12.9
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -118,9 +118,6 @@
   }
   function personalStatsDrugsApiUrl() {
     return `https://api.torn.com/v2/user/personalstats?cat=drugs&comment=TornODTracker`;
-  }
-  function factionApiUrl() {
-    return `https://api.torn.com/v2/user/faction?comment=TornODTracker`;
   }
   function jobApiUrl() {
     return `https://api.torn.com/v2/user/job?comment=TornODTracker`;
@@ -647,7 +644,7 @@
 
   async function refreshODChanceData(data) {
     if (!effectiveKey() || effectiveKey() === PDA_API_KEY) return false;
-    const [drugResponse, jobResponse, factionResponse, upgradesResponse] = await Promise.all([requestJson(personalStatsDrugsApiUrl()), requestJson(jobApiUrl()), requestJson(factionApiUrl()), requestJson(factionUpgradesApiUrl())]);
+    const [drugResponse, jobResponse, upgradesResponse] = await Promise.all([requestJson(personalStatsDrugsApiUrl()), requestJson(jobApiUrl()), requestJson(factionUpgradesApiUrl())]);
     data.odChance = data.odChance || { ...defaultData.odChance };
     const stats = !drugResponse?.error ? getDrugStats(drugResponse) : null;
     const job = !jobResponse?.error ? getJobInfo(jobResponse) : null;
@@ -946,6 +943,7 @@
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
         <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
         <div class="odt-updates">
+          <div class="odt-update"><strong>v0.12.9 — Remove unnecessary faction check</strong><br>Removes the unused Current faction API request and its permission test. Faction OD upgrades remain available through the dedicated faction upgrades endpoint and continue to feed the OD chance estimate.</div>
           <div class="odt-update"><strong>v0.12.8 — History deduplication &amp; unknown Xanax values</strong><br>Deduplicates OD events to the displayed minute, sorts history newest first, and preserves unknown Xanax counts as unknown rather than converting null to zero. Known positive counts are retained.</div>
           <div class="odt-update"><strong>v0.12.7 — Import newest OD page</strong><br>Imports all OD records returned on the initial API page into History, even when Torn supplies no older-page cursor. Existing Xanax totals are retained; unknown historical totals remain marked unknown. Repeat scans are safe and do not duplicate entries.</div>
           <div class="odt-update"><strong>v0.12.6 — Backfill restart &amp; diagnostic correction</strong><br>Restarts the historical scan once and reports newest-page record count, pagination progress and whether a previous run had marked the scan complete. Existing history and API key are preserved.</div>
@@ -1067,7 +1065,6 @@
           ["OD history log", odLogApiUrl()],
           ["Xanax / OD log", xanaxLogApiUrl()],
           ["Personal drug stats", personalStatsDrugsApiUrl()],
-          ["Current faction", factionApiUrl()],
           ["Current job", jobApiUrl()],
           ["Faction OD upgrades", factionUpgradesApiUrl()]
         ];
