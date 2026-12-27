@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.7
+// @version      0.12.8
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -289,27 +289,49 @@
     return Number.isNaN(iso.getTime()) ? null : iso;
   }
 
+  function historyMinuteKey(value) {
+    const time = new Date(value).getTime();
+    return Number.isFinite(time) ? Math.floor(time / 60000) : null;
+  }
+
   function normaliseHistory(data) {
     if (!Array.isArray(data.history)) data.history = [];
 
-    data.history = data.history.map(entry => {
-      if (typeof entry === "string") return { od: entry, xanax: null };
-      return {
-        od: entry?.od || entry?.lastOD || null,
-        xanax: Number.isFinite(Number(entry?.xanax)) ? Number(entry.xanax) : null
-      };
-    }).filter(entry => entry.od);
+    const unique = new Map();
+    for (const raw of data.history) {
+      const entry = typeof raw === "string"
+        ? { od: raw, xanax: null }
+        : { od: raw?.od || raw?.lastOD || null, xanax: raw?.xanax };
+      if (!entry.od) continue;
+
+      const numericXanax = entry.xanax === null || entry.xanax === undefined || entry.xanax === ""
+        ? null
+        : Number(entry.xanax);
+      entry.xanax = Number.isFinite(numericXanax) ? numericXanax : null;
+
+      const key = historyMinuteKey(entry.od);
+      if (key === null) continue;
+      const existing = unique.get(key);
+      if (!existing || (existing.xanax === null && entry.xanax !== null)) {
+        unique.set(key, entry);
+      }
+    }
+
+    data.history = Array.from(unique.values())
+      .sort((a, b) => new Date(b.od).getTime() - new Date(a.od).getTime())
+      .slice(0, 50);
   }
 
   function addHistoryEntry(data, odIso, xanaxCount) {
     normaliseHistory(data);
-    const existing = data.history.find(x => x.od === odIso);
+    const key = historyMinuteKey(odIso);
+    const existing = data.history.find(x => historyMinuteKey(x.od) === key);
     if (existing) {
       if (xanaxCount !== null && xanaxCount !== undefined) existing.xanax = xanaxCount;
     } else {
-      data.history.unshift({ od: odIso, xanax: xanaxCount });
+      data.history.push({ od: odIso, xanax: xanaxCount ?? null });
     }
-    data.history = data.history.slice(0, 50);
+    normaliseHistory(data);
   }
 
   function isXanaxUse(eventText) {
@@ -924,6 +946,7 @@
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
         <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
         <div class="odt-updates">
+          <div class="odt-update"><strong>v0.12.8 — History deduplication &amp; unknown Xanax values</strong><br>Deduplicates OD events to the displayed minute, sorts history newest first, and preserves unknown Xanax counts as unknown rather than converting null to zero. Known positive counts are retained.</div>
           <div class="odt-update"><strong>v0.12.7 — Import newest OD page</strong><br>Imports all OD records returned on the initial API page into History, even when Torn supplies no older-page cursor. Existing Xanax totals are retained; unknown historical totals remain marked unknown. Repeat scans are safe and do not duplicate entries.</div>
           <div class="odt-update"><strong>v0.12.6 — Backfill restart &amp; diagnostic correction</strong><br>Restarts the historical scan once and reports newest-page record count, pagination progress and whether a previous run had marked the scan complete. Existing history and API key are preserved.</div>
           <div class="odt-update"><strong>v0.12.5 — Historical scan diagnostics</strong><br>Shows older-page requests, returned OD records, oldest recovered date, pagination availability and API errors so historical import failures can be identified without resetting saved data.</div>
