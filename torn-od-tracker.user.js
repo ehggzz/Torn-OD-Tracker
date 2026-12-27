@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.3
+// @version      0.12.4
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -440,11 +440,7 @@
         id: Number(entry?.details?.id),
         title: String(entry?.details?.title || "")
       }))
-      .filter(entry =>
-        Number.isFinite(entry.timestamp) &&
-        entry.timestamp > 0 &&
-        Number.isFinite(entry.id)
-      )
+      .filter(entry => Number.isFinite(entry.timestamp) && entry.timestamp > 0)
       .sort((a, b) => a.timestamp - b.timestamp);
   }
 
@@ -459,7 +455,8 @@
 
     const newestLogs = getLogList(response);
     let changed = false;
-    const latestOD = [...newestLogs].reverse().find(log => log.id === 2291);
+    // The request is already filtered by log=2291; v2 entry IDs are unique record IDs, not log-type IDs.
+    const latestOD = newestLogs[newestLogs.length - 1] || null;
 
     if (!data.lastOD && latestOD) {
       data.lastOD = new Date(latestOD.timestamp).toISOString();
@@ -486,7 +483,7 @@
           break;
         }
         for (const log of getLogList(page)) {
-          if (log.id !== 2291) continue;
+          // This page was requested with log=2291, so every returned entry is an OD.
           const iso = new Date(log.timestamp).toISOString();
           if (data.lastOD && iso === data.lastOD) continue;
           addHistoryEntry(data, iso, null);
@@ -504,7 +501,7 @@
     // Keep live timer current from the newest page; older imported entries
     // remain history only and never replace the active last-OD timestamp.
     for (const log of newestLogs) {
-      if (log.id !== 2291) continue;
+      // The newest page was requested with log=2291; trust the endpoint filter.
       const iso = new Date(log.timestamp).toISOString();
       if (!data.lastOD || log.timestamp > new Date(data.lastOD).getTime()) {
         if (data.lastOD) addHistoryEntry(data, data.lastOD, Number(data.xanaxSinceOD) || 0);
@@ -548,7 +545,8 @@
       }
 
       for (const log of getLogList(response)) {
-        if (log.timestamp > odTime && log.id === 2290) {
+        // This request is filtered with log=2290, so every returned entry is Xanax use.
+        if (log.timestamp > odTime) {
           total++;
         }
       }
@@ -852,6 +850,7 @@
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
         <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
         <div class="odt-updates">
+          <div class="odt-update"><strong>v0.12.4 — Historical OD recovery fix</strong><br>Corrected log parsing to trust Torn's OD/Xanax type filters instead of treating unique v2 entry IDs as log-type IDs. Restarts the historical scan safely while preserving saved history and API key.</div>
           <div class="odt-update"><strong>v0.12.0 — Visual refresh &amp; full history scan</strong><br>Matched the NetWorth Tracker theme and added resumable historical OD log pagination.</div>
           <div class="odt-update"><strong>v0.10.0 — OD history</strong><br>Backfills earlier overdose entries available in Torn’s OD log. Historical Xanax totals remain unknown when they cannot be verified.</div>
           <div class="odt-update"><strong>v0.9.1 — Profile visibility</strong><br>Tracker displays only on your own profile, with a fail-closed identity check.</div>
@@ -1051,10 +1050,10 @@
     // when they failed to follow Torn's older-page cursor. Force one clean
     // backfill restart on this upgrade while preserving existing OD history,
     // the current timer, and the saved API key.
-    if (data.odBackfillVersion !== 1) {
+    if (data.odBackfillVersion !== 2) {
       data.odBackfillNext = null;
       data.odBackfillComplete = false;
-      data.odBackfillVersion = 1;
+      data.odBackfillVersion = 2;
       await saveData(data);
     }
 
