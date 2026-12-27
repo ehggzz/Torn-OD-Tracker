@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.6
+// @version      0.12.7
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -474,6 +474,14 @@
     const newestLogs = getLogList(response);
     diag.newestPageRecords = newestLogs.length;
     let changed = false;
+
+    // Import the newest page too. The first page is part of the historical
+    // backfill; previously only pages reached through a prev link were saved.
+    // Keep Xanax totals unknown unless they were already recorded locally.
+    for (const log of newestLogs) {
+      addHistoryEntry(data, new Date(log.timestamp).toISOString(), null);
+    }
+    if (newestLogs.length) changed = true;
     // The request is already filtered by log=2291; v2 entry IDs are unique record IDs, not log-type IDs.
     const latestOD = newestLogs[newestLogs.length - 1] || null;
 
@@ -531,7 +539,9 @@
       } else if (nextUrl) {
         diag.status = "In progress: more older pages available";
       } else {
-        diag.status = "No older-page link returned";
+        diag.status = newestLogs.length
+          ? "Newest page imported; no older-page link returned"
+          : "No older-page link returned and newest page was empty";
       }
     } else {
       diag.status = "Backfill was previously marked complete; this run did not request older pages.";
@@ -914,6 +924,7 @@
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
         <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
         <div class="odt-updates">
+          <div class="odt-update"><strong>v0.12.7 — Import newest OD page</strong><br>Imports all OD records returned on the initial API page into History, even when Torn supplies no older-page cursor. Existing Xanax totals are retained; unknown historical totals remain marked unknown. Repeat scans are safe and do not duplicate entries.</div>
           <div class="odt-update"><strong>v0.12.6 — Backfill restart &amp; diagnostic correction</strong><br>Restarts the historical scan once and reports newest-page record count, pagination progress and whether a previous run had marked the scan complete. Existing history and API key are preserved.</div>
           <div class="odt-update"><strong>v0.12.5 — Historical scan diagnostics</strong><br>Shows older-page requests, returned OD records, oldest recovered date, pagination availability and API errors so historical import failures can be identified without resetting saved data.</div>
           <div class="odt-update"><strong>v0.12.4 — Historical OD recovery fix</strong><br>Corrected log parsing to trust Torn's OD/Xanax type filters instead of treating unique v2 entry IDs as log-type IDs. Restarts the historical scan safely while preserving saved history and API key.</div>
