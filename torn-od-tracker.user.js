@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn OD Tracker
 // @namespace    https://github.com/ehggzz/Torn-OD-Tracker
-// @version      0.12.9
+// @version      0.13.0
 // @description  Track time since your last overdose and Xanax taken since then. Displays only on your own Torn profile.
 // @author       ehggzz
 // @license      MIT
@@ -642,6 +642,71 @@
     return false;
   }
 
+  async function countXanaxBetweenODs(data, olderOD, newerOD) {
+    const fromMs = new Date(olderOD).getTime();
+    const toMs = new Date(newerOD).getTime();
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return null;
+
+    let url = `https://api.torn.com/v2/user/log?log=2290&limit=100&key=${encodeURIComponent(effectiveKey())}&from=${Math.floor(fromMs / 1000)}&to=${Math.ceil(toMs / 1000)}&comment=TornODTracker`;
+    let total = 0;
+    let pages = 0;
+    const seenPages = new Set();
+    const seenLogs = new Set();
+
+    while (url && pages < 10 && !seenPages.has(url)) {
+      seenPages.add(url);
+      pages++;
+      const response = await requestJson(url);
+      rememberApiResult(data, response);
+      if (!response || response.error) {
+        console.warn("[OD Tracker] Historical Xanax interval request failed:", response?.error || "No response");
+        return null;
+      }
+
+      for (const log of getLogList(response)) {
+        if (log.timestamp > fromMs && log.timestamp <= toMs && !seenLogs.has(log.userLogId)) {
+          seenLogs.add(log.userLogId);
+          total++;
+        }
+      }
+
+      const next = response?._metadata?.links?.next;
+      url = next ? withKey(next) : null;
+    }
+
+    if (url) {
+      console.warn("[OD Tracker] Historical Xanax interval reached the page safety limit.");
+      return null;
+    }
+    return total;
+  }
+
+  async function syncHistoricalXanaxCounts(data) {
+    if (!effectiveKey() || effectiveKey() === "###PDA-APIKEY###") return false;
+    normaliseHistory(data);
+
+    const timeline = [...data.history];
+    if (data.lastOD && !timeline.some(entry => historyMinuteKey(entry.od) === historyMinuteKey(data.lastOD))) {
+      timeline.push({ od: data.lastOD, xanax: null });
+    }
+    timeline.sort((a, b) => new Date(b.od).getTime() - new Date(a.od).getTime());
+
+    let changed = false;
+    for (let i = 1; i < timeline.length; i++) {
+      const newer = timeline[i - 1];
+      const older = timeline[i];
+      const stored = data.history.find(entry => historyMinuteKey(entry.od) === historyMinuteKey(older.od));
+      if (!stored || (stored.xanax !== null && stored.xanax !== undefined)) continue;
+
+      const count = await countXanaxBetweenODs(data, older.od, newer.od);
+      if (count === null) continue;
+      stored.xanax = count;
+      changed = true;
+      await saveData(data);
+    }
+    return changed;
+  }
+
   async function refreshODChanceData(data) {
     if (!effectiveKey() || effectiveKey() === PDA_API_KEY) return false;
     const [drugResponse, jobResponse, upgradesResponse] = await Promise.all([requestJson(personalStatsDrugsApiUrl()), requestJson(jobApiUrl()), requestJson(factionUpgradesApiUrl())]);
@@ -902,7 +967,7 @@
       h.innerHTML = data.history.length
         ? data.history.map((entry, i) => {
             const xanax = entry.xanax === null || entry.xanax === undefined
-              ? ""
+              ? '<span class="odt-history-xan odt-muted">• Xanax count unavailable</span>'
               : `<span class="odt-history-xan">• ${entry.xanax} Xanax</span>`;
             const newerEntry = data.history[i - 1];
             const gap = newerEntry
@@ -943,6 +1008,7 @@
         <div class="odt-api-note">Xanax count uses Torn log entries. API: <span class="odt-api-status">Not checked</span></div>
         <button class="odt-action odt-updates-toggle" data-action="updates">📢 What’s new &amp; release notes</button>
         <div class="odt-updates">
+          <div class="odt-update"><strong>v0.13.0 — Historical Xanax between ODs</strong><br>Backfills Xanax usage counts for each historical interval between consecutive ODs using Torn's Xanax log. Unknown values stay blank if the log cannot verify the interval; zero is shown only when the log confirms no Xanax entries.</div>
           <div class="odt-update"><strong>v0.12.9 — Remove unnecessary faction check</strong><br>Removes the unused Current faction API request and its permission test. Faction OD upgrades remain available through the dedicated faction upgrades endpoint and continue to feed the OD chance estimate.</div>
           <div class="odt-update"><strong>v0.12.8 — History deduplication &amp; unknown Xanax values</strong><br>Deduplicates OD events to the displayed minute, sorts history newest first, and preserves unknown Xanax counts as unknown rather than converting null to zero. Known positive counts are retained.</div>
           <div class="odt-update"><strong>v0.12.7 — Import newest OD page</strong><br>Imports all OD records returned on the initial API page into History, even when Torn supplies no older-page cursor. Existing Xanax totals are retained; unknown historical totals remain marked unknown. Repeat scans are safe and do not duplicate entries.</div>
@@ -1177,6 +1243,7 @@
       await scanEvents(data);
     }
     await syncXanaxCount(data);
+    await syncHistoricalXanaxCounts(data);
     await refreshODChanceData(data);
 
     setInterval(async () => {
